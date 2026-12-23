@@ -23,7 +23,7 @@ dbt-to-wikijs-docs publishes the documentation of your dbt models to Wiki.js (2.
 
 As a dependency of the dbt project:
 ```bash
-uv add --dev "dbt-to-wikijs-docs @ git+https://github.com/spazza/dbt-to-wikijs-docs.git@v0.1.0"
+uv add --dev "dbt-to-wikijs-docs @ git+https://github.com/spazza/dbt-to-wikijs-docs.git@v0.2.1"
 ```
 
 Or run directly without installing (e.g. in CI):
