@@ -68,6 +68,8 @@ def test_dry_run_with_wikijs3_paths(shop_project: Path) -> None:
     assert (shop_project / "out" / "team" / "dm" / "fct-sales.md").exists()
     sales = (shop_project / "out" / "team" / "dm" / "fct-sales.md").read_text()
     assert "(/team/dm/dim-shops)" in sales
+    # 3.x only draws a Mermaid diagram inside a block-diagram
+    assert "::block-diagram\n```mermaid\n" in sales
 
 
 @pytest.mark.usefixtures("shop_project")

@@ -2,6 +2,7 @@
 
 from dbt_to_wikijs_docs.config import Config
 from dbt_to_wikijs_docs.dbt import Column, DbtProject, Model, Relationship
+from dbt_to_wikijs_docs.dialect import WikiDialect
 from dbt_to_wikijs_docs.page import Page
 from dbt_to_wikijs_docs.rendering.diagram import ModelDiagram
 from dbt_to_wikijs_docs.rendering.links import WikiLinks
@@ -19,12 +20,14 @@ class ModelPageRenderer:
         project: DbtProject,
         links: WikiLinks,
         rules: RuleDescriber,
+        dialect: WikiDialect = WikiDialect.WIKIJS2,
     ) -> None:
         """Render pages with the banner of `config` and the links of `links`."""
         self._config = config
         self._project = project
         self._links = links
         self._rules = rules
+        self._dialect = dialect
 
     def render(self, model: Model) -> Page:
         """Return the page of `model`."""
@@ -74,7 +77,7 @@ class ModelPageRenderer:
             [self._describe_outgoing(model, relationship) for relationship in outgoing]
             + [self._describe_incoming(relationship) for relationship in incoming]
         )
-        document.code("mermaid", diagram.render())
+        document.add(self._dialect.diagram(diagram.render()))
 
     def _describe_outgoing(self, model: Model, relationship: Relationship) -> str:
         text = f"**{self._links.link_to(relationship.target)}**"

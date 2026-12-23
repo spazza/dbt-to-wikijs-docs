@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from dbt_to_wikijs_docs.errors import ConfigError
+from dbt_to_wikijs_docs.wikijs.v3 import RENDER_MODES
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -86,6 +87,8 @@ class Config:
     wikijs_version: str = "auto"
     # Wiki.js 3.x site: an ID, a hostname, or "current" for the hostname of `url`
     site: str = "current"
+    # Wiki.js 3.x: "local" sends each page's HTML; "server" has Wiki.js render it
+    render: str = "local"
     path_prefix: str = "data-model"
     locale: str = "en"
     tag: str = "dbt-generated"
@@ -116,6 +119,11 @@ class Config:
             )
             raise ConfigError(msg)
         object.__setattr__(self, "wikijs_version", wikijs_version)
+        if self.render not in RENDER_MODES:
+            msg = (
+                f"render must be one of {', '.join(RENDER_MODES)}, not {self.render!r}"
+            )
+            raise ConfigError(msg)
         object.__setattr__(self, "target_dir", Path(self.target_dir))
         object.__setattr__(self, "marts_path", marts_path)
         object.__setattr__(self, "path_prefix", self.path_prefix.strip("/"))

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from dbt_to_wikijs_docs import Page, PathStyle, WikiJsError
+from dbt_to_wikijs_docs import Page, WikiDialect, WikiJsError
 from dbt_to_wikijs_docs.wikijs import (
     JsonApi,
     WikiJsV2Client,
@@ -46,7 +46,10 @@ class FakeWikiJs:
         body = json.loads(request.data) if request.data else None  # type: ignore[arg-type]
         method = request.get_method()
         self.requests.append((method, url.path, query, body))
-        assert request.get_header("Authorization") == "Bearer key"
+        # the OpenAPI description refuses a personal access token: sent without
+        public = url.path == "/_api/json"
+        expected = None if public else "Bearer key"
+        assert request.get_header("Authorization") == expected
 
         replies = self.routes.get((method, url.path), [NOT_FOUND])
         status, payload = replies.pop(0) if len(replies) > 1 else replies[0]
@@ -70,11 +73,13 @@ def api(server: FakeWikiJs) -> JsonApi:
     return JsonApi(URL, "key", user_agent="test", opener=server)
 
 
-def v3_client(server: FakeWikiJs, sleeps: list[float] | None = None) -> WikiJsV3Client:
+def v3_client(
+    server: FakeWikiJs, sleeps: list[float] | None = None, render: str = "local"
+) -> WikiJsV3Client:
     """Return a 3.x client on `server`, whose site is SITE."""
     server.routes.setdefault(("GET", "/_api/sites/current"), [(200, {"id": SITE})])
     record = sleeps if sleeps is not None else []
-    return WikiJsV3Client(api(server), sleep=record.append)
+    return WikiJsV3Client(api(server), render=render, sleep=record.append)
 
 
 # --- path styles ---
@@ -89,10 +94,10 @@ def v3_client(server: FakeWikiJs, sleeps: list[float] | None = None) -> WikiJsV3
         ("dm/fct-sales", "dm/fct-sales"),
     ],
 )
-def test_wikijs3_path_style(path: str, stored: str) -> None:
+def test_wikijs3_dialect(path: str, stored: str) -> None:
     """Wiki.js 3.x lowercases and hyphenates; 2.x keeps the path as given."""
-    assert PathStyle.WIKIJS3.apply(path) == stored
-    assert PathStyle.VERBATIM.apply(path) == path
+    assert WikiDialect.WIKIJS3.page_path(path) == stored
+    assert WikiDialect.WIKIJS2.page_path(path) == path
 
 
 # --- version detection ---
@@ -121,7 +126,7 @@ def test_detects_wikijs2_with_its_version() -> None:
 
     assert version == WikiJsVersion(2, "2.5.315")
     assert str(version) == "Wiki.js 2.5.315"
-    assert version.path_style is PathStyle.VERBATIM
+    assert version.dialect is WikiDialect.WIKIJS2
 
 
 def test_detects_wikijs2_without_manage_system() -> None:
@@ -153,7 +158,7 @@ def test_connect_picks_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
     configured = connect(URL, "key", user_agent="test", version="2")
 
     assert isinstance(detected.client, WikiJsV3Client)
-    assert detected.version.path_style is PathStyle.WIKIJS3
+    assert detected.version.dialect is WikiDialect.WIKIJS3
     assert isinstance(configured.client, WikiJsV2Client)
     assert configured.version == WikiJsVersion(2, source="configured")
     assert server.paths() == [("GET", "/_api/json")]
@@ -242,8 +247,31 @@ def test_v3_lists_the_prefix_page_and_the_pages_under_it() -> None:
     ]
 
 
-def test_v3_create_saves_then_renders() -> None:
-    """A new page is published as Markdown, then queued for the server render."""
+def test_v3_create_sends_the_html() -> None:
+    """By default a new page is published with its HTML; nothing asks the server."""
+    pages = f"/_api/sites/{SITE}/pages"
+    server = FakeWikiJs({("POST", pages): [(200, {"ok": True, "page": {"id": "x"}})]})
+
+    v3_client(server).create_page(
+        Page("dm/a", "A", "Desc", "Some **body**"), tags=["t"], locale="en"
+    )
+
+    assert server.paths()[1:] == [("POST", pages)]
+    assert server.requests[1][3] == {
+        "path": "dm/a",
+        "title": "A",
+        "description": "Desc",
+        "content": "Some **body**",
+        "render": "<p>Some <strong>body</strong></p>\n",
+        "editor": "markdown",
+        "locale": "en",
+        "tags": ["t"],
+        "publishState": "published",
+    }
+
+
+def test_v3_server_render_saves_then_renders() -> None:
+    """With server rendering, a page is saved as Markdown, then queued to render."""
     pages = f"/_api/sites/{SITE}/pages"
     server = FakeWikiJs(
         {
@@ -252,7 +280,7 @@ def test_v3_create_saves_then_renders() -> None:
         }
     )
 
-    v3_client(server).create_page(
+    v3_client(server, render="server").create_page(
         Page("dm/a", "A", "Desc", "body"), tags=["dbt-generated"], locale="en"
     )
 
@@ -285,7 +313,9 @@ def test_v3_waits_for_the_render_rate_limit(caplog: pytest.LogCaptureFixture) ->
     )
     sleeps: list[float] = []
 
-    v3_client(server, sleeps).update_page("p1", Page("dm/a", "A", "", "b"), tags=[])
+    v3_client(server, sleeps, render="server").update_page(
+        "p1", Page("dm/a", "A", "", "b"), tags=[]
+    )
 
     assert sleeps == [120]
     assert server.paths().count(("POST", f"{page}/render")) == len([429, 202])
@@ -305,7 +335,9 @@ def test_v3_render_without_puppeteer_explains() -> None:
     )
 
     with pytest.raises(WikiJsError, match="Install the Puppeteer extension"):
-        v3_client(server).update_page("p1", Page("dm/a", "A", "", "b"), tags=[])
+        v3_client(server, render="server").update_page(
+            "p1", Page("dm/a", "A", "", "b"), tags=[]
+        )
 
 
 def test_v3_page_without_html_needs_saving() -> None:
@@ -336,3 +368,15 @@ def test_v3_unknown_site() -> None:
 
     with pytest.raises(WikiJsError, match="set `site` in the config"):
         client.list_pages("en", "dm")
+
+
+def test_v3_api_key_instead_of_personal_token() -> None:
+    """A 401 on a write says to use a personal access token."""
+    refused = (
+        401,
+        {"message": "Saving a page requires a logged in user. API keys act for groups"},
+    )
+    server = FakeWikiJs({("POST", f"/_api/sites/{SITE}/pages"): [refused]})
+
+    with pytest.raises(WikiJsError, match="personal access token with the pages:write"):
+        v3_client(server).create_page(Page("dm/a", "A", "", "b"), tags=[], locale="en")

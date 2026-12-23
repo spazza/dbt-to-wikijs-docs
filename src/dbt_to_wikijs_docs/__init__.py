@@ -5,11 +5,11 @@ Command line: `dbt-to-wikijs-docs` (see cli.py). As a library:
 ```python
 config = Config.load()
 connection = connect(url, api_key, user_agent=config.user_agent)
-style = connection.version.path_style
-pages = DocumentationSite.from_artifacts(config, style).pages()
+dialect = connection.version.dialect
+pages = DocumentationSite.from_artifacts(config, dialect).pages()
 publisher = WikiJsPublisher(
     connection.client,
-    prefix=style.apply(config.path_prefix),
+    prefix=dialect.page_path(config.path_prefix),
     tag=config.tag,
     locale=config.locale,
 )
@@ -21,6 +21,7 @@ from importlib.metadata import version
 
 from dbt_to_wikijs_docs.cli import main
 from dbt_to_wikijs_docs.config import Area, Config
+from dbt_to_wikijs_docs.dialect import WikiDialect
 from dbt_to_wikijs_docs.errors import (
     ArtifactError,
     ConfigError,
@@ -28,7 +29,6 @@ from dbt_to_wikijs_docs.errors import (
     WikiJsError,
 )
 from dbt_to_wikijs_docs.page import Page
-from dbt_to_wikijs_docs.paths import PathStyle
 from dbt_to_wikijs_docs.publishing import (
     DirectoryWriter,
     Outcome,
@@ -57,8 +57,8 @@ __all__ = [
     "DocumentationSite",
     "Outcome",
     "Page",
-    "PathStyle",
     "PublishReport",
+    "WikiDialect",
     "WikiJsClient",
     "WikiJsError",
     "WikiJsPublisher",

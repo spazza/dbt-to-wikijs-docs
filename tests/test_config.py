@@ -103,3 +103,12 @@ def test_wikijs_version(pyproject: Callable[[str], Path]) -> None:
     assert config.wikijs_version == "3"
     with pytest.raises(ConfigError, match="wikijs-version must be one of"):
         Config.load(pyproject("[tool.dbt-to-wikijs-docs]\nwikijs-version = 4\n"))
+
+
+def test_render_mode(pyproject: Callable[[str], Path]) -> None:
+    """Render is local (the default) or server."""
+    assert Config().render == "local"
+    config = Config.load(pyproject('[tool.dbt-to-wikijs-docs]\nrender = "server"\n'))
+    assert config.render == "server"
+    with pytest.raises(ConfigError, match="render must be one of"):
+        Config.load(pyproject('[tool.dbt-to-wikijs-docs]\nrender = "browser"\n'))

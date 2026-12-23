@@ -16,8 +16,8 @@ dbt-to-wikijs-docs publishes the documentation of your dbt models to Wiki.js (2.
 - Python 3.10 or later, in the environment where dbt runs.
 - Wiki.js 2.x or 3.x, with an API key (Administration > API Access) that can read and write pages under the path prefix, and delete them if you use `--delete-stale` or `--delete-all`. The version is detected automatically.
 - Wiki.js 3.x only:
-  - the **Puppeteer extension** (Administration > Extensions). Wiki.js 3.x turns Markdown into HTML in the browser editor, so pages saved through the API are rendered by the server in a headless browser. Without it the tool stops with an error, since readers would see empty pages.
-  - the API key also needs to assign tags (`write:tags`) and read page sources (`read:source`) under the path prefix. Server rendering is limited to 10 pages every 5 minutes unless the key holds `manage:system`. Without it the tool waits for the limit, which makes a first publish of many pages slow.
+  - a **personal access token** instead of an API key, in `WIKIJS_API_KEY`. Wiki.js 3.x only saves pages on behalf of a user, and API keys act for groups. Create the token as the user the pages should be attributed to (e.g. a dedicated `dbt` user) and give it the `pages:write` scope. The user's groups must allow reading page sources (`read:source`), writing and deleting pages, and assigning tags (`write:tags`) under the path prefix.
+  - with `render = "server"` only (see below): the Puppeteer extension, and patience or `manage:system`.
 
 ## Install in a dbt project
 
@@ -53,9 +53,15 @@ The first line of the output tells which Wiki.js answered, e.g. `Wiki.js 3.11.0 
 
 `python -m dbt_to_wikijs_docs` works too.
 
-**Wiki.js 3.x paths**
+**Wiki.js 3.x**
 
-Wiki.js 3.x lowercases page paths and turns underscores and spaces into hyphens, so the page of `fct_sales` lives at `data-model/fct-sales`. The tool uses these paths, and links between pages follow. `--dry-run` cannot ask Wiki.js its version and writes 2.x paths, unless `--wikijs-version 3` (or `wikijs-version = "3"` in the config) is given.
+Pages are written slightly differently for 3.x. `--dry-run` cannot ask Wiki.js its version and writes 2.x pages, unless `--wikijs-version 3` (or `wikijs-version = "3"` in the config) is given.
+
+- *Paths*: Wiki.js 3.x lowercases page paths and turns underscores and spaces into hyphens, so the page of `fct_sales` lives at `data-model/fct-sales`. The tool uses these paths, and links between pages follow.
+- *Diagrams*: Wiki.js 3.x only draws a Mermaid diagram inside a `::block-diagram` block, so the diagram of connected tables is wrapped in one.
+- *HTML*: Wiki.js 3.x turns Markdown into HTML in the browser editor, so a page saved through the API must bring its HTML. The `render` setting chooses who makes it:
+  - `"local"` (default): the tool renders it with [markdown-it-py](https://github.com/executablebooks/markdown-it-py), set up like the Wiki.js markdown editor. Fast, with no extension and no rate limit. The HTML is close to the editor's but not identical; opening a page in the editor and saving it replaces it with the editor's own.
+  - `"server"`: Wiki.js renders it in a headless browser, exactly as the editor would. It needs the **Puppeteer extension** (Administration > Extensions), and is limited to 10 pages every 5 minutes per user unless the token's user holds `manage:system`; the tool waits for the limit, so a first publish of many pages is slow. Only changed pages are rendered again.
 
 **Delete and Clean**
 
@@ -112,6 +118,7 @@ marts-path = "models/marts/"          # only models under this folder are publis
 url = "https://wiki.example.com"      # WIKIJS_URL env var takes precedence
 wikijs-version = "auto"               # "auto" detects it; "2" or "3" skips the detection
 site = "current"                      # Wiki.js 3.x site: hostname, ID, or "current" (the URL's hostname)
+render = "local"                      # Wiki.js 3.x page HTML: "local" (rendered here) or "server" (needs Puppeteer)
 path-prefix = "data-model"            # Wiki.js section path
 locale = "en"
 tag = "dbt-generated"                 # marks generated pages; untagged pages are never overwritten
@@ -139,11 +146,11 @@ config = Config.load()
 connection = connect(url, api_key, user_agent=config.user_agent)  # detects 2.x or 3.x
 print(connection.version)  # e.g. Wiki.js 3.11.0
 
-style = connection.version.path_style
-pages = DocumentationSite.from_artifacts(config, style).pages()
+dialect = connection.version.dialect
+pages = DocumentationSite.from_artifacts(config, dialect).pages()
 report = WikiJsPublisher(
     connection.client,
-    prefix=style.apply(config.path_prefix),
+    prefix=dialect.page_path(config.path_prefix),
     tag=config.tag,
     locale=config.locale,
 ).publish(pages)

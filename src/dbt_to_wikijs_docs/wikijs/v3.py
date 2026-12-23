@@ -5,8 +5,10 @@ Differences from 2.x that shape this client:
 * pages belong to a site, found from the hostname of the URL by default;
 * there is no flat page list: pages are listed by browsing the tree;
 * the Markdown source is turned into HTML by the editor in the browser, so a
-  page saved through the API has no HTML until the server is asked to render
-  it, which needs the Puppeteer extension.
+  page saved through the API needs its HTML from somewhere: rendered here
+  (`render="local"`, see html.py) or by the server in a headless browser
+  (`render="server"`), which needs the Puppeteer extension and is rate
+  limited to 10 pages every 5 minutes per user without `manage:system`.
 """
 
 import logging
@@ -16,6 +18,7 @@ from typing import Any
 
 from dbt_to_wikijs_docs.errors import WikiJsError
 from dbt_to_wikijs_docs.page import Page
+from dbt_to_wikijs_docs.wikijs.html import MarkdownToHtml
 from dbt_to_wikijs_docs.wikijs.http import JsonApi, WikiJsHttpError
 from dbt_to_wikijs_docs.wikijs.pages import PageId, WikiPage, WikiPageContent
 
@@ -24,6 +27,9 @@ logger = logging.getLogger(__name__)
 _TREE_PAGE_SIZE = 1000  # the maximum the tree accepts
 _TREE_MAX_DEPTH = 10  # same
 _RENDER_RETRY_SECONDS = 60  # when a 429 does not say how long to wait
+# who turns a page's Markdown into the HTML readers see
+RENDER_MODES = ("local", "server")
+_HTTP_UNAUTHORIZED = 401
 _HTTP_TOO_MANY_REQUESTS = 429
 _HTTP_SERVICE_UNAVAILABLE = 503
 
@@ -31,10 +37,14 @@ _HTTP_SERVICE_UNAVAILABLE = 503
 class WikiJsV3Client:
     """Reads and writes the pages of one site through the Wiki.js 3.x REST API.
 
-    The API key needs to read, write and delete pages and to assign tags under
-    the path prefix. Rendering is rate limited to 10 pages every 5 minutes
-    unless the key also holds `manage:system`; the client waits when it hits
-    the limit.
+    Wiki.js 3.x only saves pages for a user, so the key must be a personal
+    access token with the `pages:write` scope, not an API key (API keys act
+    for groups). The user needs to read the source of, write and delete pages
+    and assign tags under the path prefix.
+
+    With `render="server"`, rendering is rate limited to 10 pages every 5
+    minutes unless the user holds `manage:system`; the client waits when it
+    hits the limit.
     """
 
     def __init__(
@@ -42,11 +52,20 @@ class WikiJsV3Client:
         api: JsonApi,
         *,
         site: str = "current",
+        render: str = "local",
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        """Work on `site`: an ID, a hostname, or "current" for the URL's hostname."""
+        """Work on `site`: an ID, a hostname, or "current" for the URL's hostname.
+
+        `render` is "local" to send the HTML along with each page, or
+        "server" to have Wiki.js render it.
+        """
+        if render not in RENDER_MODES:
+            msg = f"render must be one of {', '.join(RENDER_MODES)}, not {render!r}"
+            raise ValueError(msg)
         self._api = api
         self._site = site
+        self._html = MarkdownToHtml() if render == "local" else None
         self._site_id: str | None = None
         self._sleep = sleep
         self._warned_rate_limit = False
@@ -56,7 +75,7 @@ class WikiJsV3Client:
         """The UUID of the site, looked up on first use."""
         if self._site_id is None:
             try:
-                site = self._api.request("GET", f"/_api/sites/{self._site}")
+                site = self._request("GET", f"/_api/sites/{self._site}")
             except WikiJsHttpError as error:
                 msg = (
                     f"Wiki.js has no site '{self._site}' ({error}); "
@@ -88,7 +107,7 @@ class WikiJsV3Client:
 
     def page_content(self, page_id: PageId) -> WikiPageContent:
         """Return the title, description and content of a page."""
-        page = self._api.request(
+        page = self._request(
             "GET",
             f"/_api/sites/{self.site_id}/pages/{page_id}",
             query={"withContent": True},
@@ -107,41 +126,57 @@ class WikiJsV3Client:
         )
 
     def create_page(self, page: Page, *, tags: list[str], locale: str) -> None:
-        """Create `page`, published, then have the server render it."""
-        result = self._api.request(
+        """Create `page`, published, with its HTML."""
+        result = self._request(
             "POST",
             f"/_api/sites/{self.site_id}/pages",
             body={
                 "path": page.path,
-                "title": page.title,
-                "description": page.description,
-                "content": page.content,
-                "editor": "markdown",
                 "locale": locale,
-                "tags": tags,
-                "publishState": "published",
+                "editor": "markdown",
+                **self._fields(page, tags),
             },
         )
         self._render(result["page"]["id"], page.path)
 
     def update_page(self, page_id: PageId, page: Page, *, tags: list[str]) -> None:
-        """Replace the title, description, content and tags, then render again."""
-        self._api.request(
+        """Replace the title, description, content, tags and HTML of a page."""
+        self._request(
             "PATCH",
             f"/_api/sites/{self.site_id}/pages/{page_id}",
-            body={
-                "title": page.title,
-                "description": page.description,
-                "content": page.content,
-                "tags": tags,
-                "publishState": "published",
-            },
+            body=self._fields(page, tags),
         )
         self._render(page_id, page.path)
 
     def delete_page(self, page: WikiPage) -> None:
         """Delete a page."""
-        self._api.request("DELETE", f"/_api/sites/{self.site_id}/pages/{page.id}")
+        self._request("DELETE", f"/_api/sites/{self.site_id}/pages/{page.id}")
+
+    def _fields(self, page: Page, tags: list[str]) -> dict[str, Any]:
+        """Return the fields both a creation and an update set."""
+        fields: dict[str, Any] = {
+            "title": page.title,
+            "description": page.description,
+            "content": page.content,
+            "tags": tags,
+            "publishState": "published",
+        }
+        if self._html is not None:
+            fields["render"] = self._html.render(page.content)
+        return fields
+
+    def _request(self, method: str, path: str, **options: Any) -> Any:  # noqa: ANN401 - JSON
+        try:
+            return self._api.request(method, path, **options)
+        except WikiJsHttpError as error:
+            if error.status != _HTTP_UNAUTHORIZED:
+                raise
+            msg = (
+                "Wiki.js 3.x only saves pages for a user: set WIKIJS_API_KEY to a "
+                "personal access token with the pages:write scope, not an API key "
+                f"({error})"
+            )
+            raise WikiJsError(msg) from None
 
     def _tree(self, folder: str, locale: str, *, depth: int) -> list[dict[str, Any]]:
         return list(self._tree_pages(folder, locale, depth))
@@ -160,7 +195,7 @@ class WikiJsV3Client:
             }
             if folder:
                 query["parentPath"] = folder
-            entries = self._api.request(
+            entries = self._request(
                 "GET", f"/_api/sites/{self.site_id}/tree", query=query
             )
             yield from entries
@@ -169,23 +204,24 @@ class WikiJsV3Client:
             offset += _TREE_PAGE_SIZE
 
     def _render(self, page_id: PageId, path: str) -> None:
-        """Queue the page to be rendered from its source by the server."""
+        """With server rendering, queue the page to be rendered from its source."""
+        if self._html is not None:
+            return
         while (wait := self._try_render(page_id, path)) is not None:
             self._wait(wait)
 
     def _try_render(self, page_id: PageId, path: str) -> int | None:
         """Queue a render; return the seconds to wait first when rate limited."""
         try:
-            self._api.request(
-                "POST", f"/_api/sites/{self.site_id}/pages/{page_id}/render"
-            )
+            self._request("POST", f"/_api/sites/{self.site_id}/pages/{page_id}/render")
         except WikiJsHttpError as error:
             if error.status == _HTTP_SERVICE_UNAVAILABLE:
                 msg = (
                     f"{path} is saved, but Wiki.js cannot render it, so readers "
                     "see an empty page. Install the Puppeteer extension "
-                    "(Administration > Extensions), then run again: pages "
-                    f"saved without HTML are rendered on the next run. ({error})"
+                    "(Administration > Extensions) and run again (pages saved "
+                    "without HTML are rendered on the next run), or set "
+                    f'render = "local". ({error})'
                 )
                 raise WikiJsError(msg) from None
             if error.status != _HTTP_TOO_MANY_REQUESTS:

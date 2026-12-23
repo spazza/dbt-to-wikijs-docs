@@ -30,8 +30,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from dbt_to_wikijs_docs.config import TOOL_NAME, WIKIJS_VERSIONS, Config
+from dbt_to_wikijs_docs.dialect import WikiDialect
 from dbt_to_wikijs_docs.errors import ConfigError, DbtToWikiJsError
-from dbt_to_wikijs_docs.paths import PathStyle
 from dbt_to_wikijs_docs.publishing import DirectoryWriter, WikiJsPublisher
 from dbt_to_wikijs_docs.rendering import DocumentationSite
 from dbt_to_wikijs_docs.wikijs import Connection, connect
@@ -124,25 +124,25 @@ def _run(args: argparse.Namespace) -> int:
         delete_stale=args.delete_stale,
     )
     if args.dry_run:
-        # no Wiki.js to ask: 2.x paths unless the config says 3
-        style = (
-            PathStyle.WIKIJS3 if config.wikijs_version == "3" else PathStyle.VERBATIM
+        # no Wiki.js to ask: written for 2.x unless the config says 3
+        dialect = (
+            WikiDialect.WIKIJS3 if config.wikijs_version == "3" else WikiDialect.WIKIJS2
         )
-        pages = DocumentationSite.from_artifacts(config, style).pages()
+        pages = DocumentationSite.from_artifacts(config, dialect).pages()
         DirectoryWriter(args.dry_run).write(pages)
         logger.info(
             "Wrote %d pages to %s/%s",
             len(pages),
             args.dry_run,
-            style.apply(config.path_prefix),
+            dialect.page_path(config.path_prefix),
         )
         return 0
 
     connection = _connect(config)
-    style = connection.version.path_style
+    dialect = connection.version.dialect
     publisher = WikiJsPublisher(
         connection.client,
-        prefix=style.apply(config.path_prefix),
+        prefix=dialect.page_path(config.path_prefix),
         tag=config.tag,
         locale=config.locale,
         delete_stale=config.delete_stale,
@@ -152,7 +152,7 @@ def _run(args: argparse.Namespace) -> int:
         logger.info("Done: %d deleted.", len(deleted))
         return 0
 
-    pages = DocumentationSite.from_artifacts(config, style).pages()
+    pages = DocumentationSite.from_artifacts(config, dialect).pages()
     logger.info(publisher.publish(pages).summary())
     return 0
 
@@ -173,6 +173,7 @@ def _connect(config: Config) -> Connection:
         user_agent=config.user_agent,
         version=config.wikijs_version,
         site=config.site,
+        render=config.render,
     )
     version = connection.version
     if version.source == "configured":

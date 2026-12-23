@@ -5,8 +5,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from dbt_to_wikijs_docs.dialect import WikiDialect
 from dbt_to_wikijs_docs.errors import WikiJsError
-from dbt_to_wikijs_docs.paths import PathStyle
 from dbt_to_wikijs_docs.wikijs.http import (
     JsonApi,
     WikiJsHttpError,
@@ -34,16 +34,16 @@ class WikiJsVersion:
         return f"Wiki.js {self.exact or f'{self.major}.x'}"
 
     @property
-    def path_style(self) -> PathStyle:
+    def dialect(self) -> WikiDialect:
         """How this version stores page paths."""
-        return PathStyle.WIKIJS3 if self.major >= 3 else PathStyle.VERBATIM  # noqa: PLR2004
+        return WikiDialect.for_major(self.major)
 
 
 def detect_version(api: JsonApi) -> WikiJsVersion:
     """Ask the Wiki.js behind `api` which version it is.
 
     Wiki.js 3.x publishes its OpenAPI description, version included, at
-    /_api/json without authentication. Wiki.js 2.x has a GraphQL endpoint,
+    /_api/json to anyone. Wiki.js 2.x has a GraphQL endpoint,
     which only tells the version to an API key holding manage:system.
     """
     version = _probe_v3(api) or _probe_v2(api)
@@ -61,7 +61,8 @@ def detect_version(api: JsonApi) -> WikiJsVersion:
 
 def _probe_v3(api: JsonApi) -> WikiJsVersion | None:
     try:
-        spec = api.request("GET", "/_api/json")
+        # public, and refused to a personal access token: ask without it
+        spec = api.request("GET", "/_api/json", authenticated=False)
     except (WikiJsHttpError, WikiJsResponseError):
         return None
     info = spec.get("info") if isinstance(spec, Mapping) else None
@@ -114,12 +115,15 @@ def connect(  # noqa: PLR0913 - every option of the connection, by keyword
     user_agent: str,
     version: str = "auto",
     site: str = "current",
+    render: str = "local",
     timeout: float = 60,
 ) -> Connection:
     """Connect to the Wiki.js at `url` with the client matching its version.
 
     `version` is "auto" to ask Wiki.js, or "2" / "3" to skip the detection;
-    `site` only matters for 3.x (an ID, a hostname, or "current").
+    `site` and `render` only matter for 3.x: the site is an ID, a hostname,
+    or "current"; render is "local" to send the HTML with each page, or
+    "server" to have Wiki.js render it.
     """
     api = JsonApi(url, api_key, user_agent=user_agent, timeout=timeout)
     if version == "auto":
@@ -127,6 +131,8 @@ def connect(  # noqa: PLR0913 - every option of the connection, by keyword
     else:
         found = WikiJsVersion(int(version), source="configured")
     client: WikiJsV2Client | WikiJsV3Client = (
-        WikiJsV3Client(api, site=site) if found.major >= 3 else WikiJsV2Client(api)  # noqa: PLR2004
+        WikiJsV3Client(api, site=site, render=render)
+        if found.dialect is WikiDialect.WIKIJS3
+        else WikiJsV2Client(api)
     )
     return Connection(client, found)

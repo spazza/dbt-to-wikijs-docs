@@ -28,10 +28,6 @@ class MarkdownDocument:
         """Append a bulleted list."""
         self.add("\n".join(f"- {item}" for item in items))
 
-    def code(self, language: str, source: str) -> None:
-        """Append a fenced code block."""
-        self.add(f"```{language}\n{source}\n```")
-
     def table(self, header: Sequence[str], rows: Iterable[Sequence[str]]) -> None:
         """Append a table whose cells are escaped so they cannot break the layout."""
         header_cells = (
