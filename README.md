@@ -17,7 +17,8 @@ dbt-to-wikijs-docs publishes the documentation of your dbt models to Wiki.js (2.
 - Wiki.js 2.x or 3.x, with an API key (Administration > API Access) that can read and write pages under the path prefix, and delete them if you use `--delete-stale` or `--delete-all`. The version is detected automatically.
 - Wiki.js 3.x only:
   - the **Puppeteer extension** (Administration > Extensions). Wiki.js 3.x turns Markdown into HTML in the browser editor, so pages saved through the API are rendered by the server in a headless browser. Without it the tool stops with an error, since readers would see empty pages.
-  - the API key also needs to assign tags (`write:tags`) and read page sources (`read:source`) under the path prefix. Server rendering is limited to 10 pages every 5 minutes unless the key holds `manage:system`. Without it the tool waits for the limit, which makes a first publish of many pages slow.
+  - a **personal access token** instead of an API key, in `WIKIJS_API_KEY`. Wiki.js 3.x only saves pages on behalf of a user, and API keys act for groups. Create the token as the user the pages should be attributed to (e.g. a dedicated `dbt` user) and give it the `pages:write` scope. The user's groups must allow reading page sources (`read:source`), writing and deleting pages, and assigning tags (`write:tags`) under the path prefix.
+  - server rendering is limited to 10 pages every 5 minutes unless the token's user holds `manage:system`. Without it the tool waits for the limit, which makes a first publish of many pages slow.
 
 ## Install in a dbt project
 

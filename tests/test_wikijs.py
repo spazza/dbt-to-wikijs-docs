@@ -46,7 +46,10 @@ class FakeWikiJs:
         body = json.loads(request.data) if request.data else None  # type: ignore[arg-type]
         method = request.get_method()
         self.requests.append((method, url.path, query, body))
-        assert request.get_header("Authorization") == "Bearer key"
+        # the OpenAPI description refuses a personal access token: sent without
+        public = url.path == "/_api/json"
+        expected = None if public else "Bearer key"
+        assert request.get_header("Authorization") == expected
 
         replies = self.routes.get((method, url.path), [NOT_FOUND])
         status, payload = replies.pop(0) if len(replies) > 1 else replies[0]
@@ -336,3 +339,15 @@ def test_v3_unknown_site() -> None:
 
     with pytest.raises(WikiJsError, match="set `site` in the config"):
         client.list_pages("en", "dm")
+
+
+def test_v3_api_key_instead_of_personal_token() -> None:
+    """A 401 on a write says to use a personal access token."""
+    refused = (
+        401,
+        {"message": "Saving a page requires a logged in user. API keys act for groups"},
+    )
+    server = FakeWikiJs({("POST", f"/_api/sites/{SITE}/pages"): [refused]})
+
+    with pytest.raises(WikiJsError, match="personal access token with the pages:write"):
+        v3_client(server).create_page(Page("dm/a", "A", "", "b"), tags=[], locale="en")

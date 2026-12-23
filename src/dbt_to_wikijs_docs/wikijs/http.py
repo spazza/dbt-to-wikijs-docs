@@ -59,8 +59,14 @@ class JsonApi:
         *,
         body: Mapping[str, Any] | None = None,
         query: Mapping[str, str | int | bool] | None = None,
+        authenticated: bool = True,
     ) -> Any:  # noqa: ANN401 - whatever JSON the endpoint returns
-        """Send a request to `path` and return its decoded JSON (None when empty)."""
+        """Send a request to `path` and return its decoded JSON (None when empty).
+
+        `authenticated=False` leaves the key out, for public endpoints that
+        would refuse it (Wiki.js 3.x refuses a personal access token on every
+        route that does not declare a token scope, public or not).
+        """
         url = self.url + path
         if query:
             url += "?" + urllib.parse.urlencode(
@@ -71,9 +77,10 @@ class JsonApi:
             )
         headers = {
             "Accept": "application/json",
-            "Authorization": f"Bearer {self._api_key}",
             "User-Agent": self._user_agent,
         }
+        if authenticated:
+            headers["Authorization"] = f"Bearer {self._api_key}"
         data = None
         if body is not None:
             # only with a body: Wiki.js 3.x refuses an empty JSON body

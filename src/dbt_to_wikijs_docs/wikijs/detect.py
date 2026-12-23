@@ -43,7 +43,7 @@ def detect_version(api: JsonApi) -> WikiJsVersion:
     """Ask the Wiki.js behind `api` which version it is.
 
     Wiki.js 3.x publishes its OpenAPI description, version included, at
-    /_api/json without authentication. Wiki.js 2.x has a GraphQL endpoint,
+    /_api/json to anyone. Wiki.js 2.x has a GraphQL endpoint,
     which only tells the version to an API key holding manage:system.
     """
     version = _probe_v3(api) or _probe_v2(api)
@@ -61,7 +61,8 @@ def detect_version(api: JsonApi) -> WikiJsVersion:
 
 def _probe_v3(api: JsonApi) -> WikiJsVersion | None:
     try:
-        spec = api.request("GET", "/_api/json")
+        # public, and refused to a personal access token: ask without it
+        spec = api.request("GET", "/_api/json", authenticated=False)
     except (WikiJsHttpError, WikiJsResponseError):
         return None
     info = spec.get("info") if isinstance(spec, Mapping) else None
