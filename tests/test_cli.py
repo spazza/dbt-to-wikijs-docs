@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from dbt_to_wikijs_docs import main
+from dbt_to_wikijs_docs import WikiJsVersion, cli, main
+from dbt_to_wikijs_docs.wikijs import Connection
+from tests.factories import FakeWikiPageStore
 
 
 def test_module_entry_point() -> None:
@@ -57,3 +59,61 @@ def test_delete_all_excludes_dry_run(capsys: pytest.CaptureFixture[str]) -> None
     with pytest.raises(SystemExit):
         main(["--delete-all", "--dry-run", "out"])
     assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_dry_run_with_wikijs3_paths(shop_project: Path) -> None:
+    """--wikijs-version 3 writes the paths Wiki.js 3.x stores, offline."""
+    assert main(["--dry-run", "out", "--wikijs-version", "3"]) == 0
+
+    assert (shop_project / "out" / "team" / "dm" / "fct-sales.md").exists()
+    sales = (shop_project / "out" / "team" / "dm" / "fct-sales.md").read_text()
+    assert "(/team/dm/dim-shops)" in sales
+
+
+@pytest.mark.usefixtures("shop_project")
+def test_publish_logs_the_version_first(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The detected version is the first line; pages get the 3.x paths."""
+    store = FakeWikiPageStore([])
+    found: list[str] = []
+
+    def fake_connect(*_: str, **options: str) -> Connection:
+        found.append(options["version"])
+        return Connection(store, WikiJsVersion(3, "3.11.0"))  # type: ignore[arg-type]
+
+    monkeypatch.setenv("WIKIJS_URL", "https://wiki.example.com")
+    monkeypatch.setenv("WIKIJS_API_KEY", "key")
+    monkeypatch.setattr(cli, "connect", fake_connect)
+
+    assert main([]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Wiki.js 3.11.0 detected at https://wiki.example.com"
+    assert found == ["auto"]
+    assert store.calls[0] == ("list", "en", "team/dm")
+    assert ("create", "team/dm/fct-sales", ("dbt-generated",), "en") in store.calls
+
+
+@pytest.mark.usefixtures("shop_project")
+def test_configured_version_is_logged_as_such(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A version from the config is not presented as detected."""
+    monkeypatch.setenv("WIKIJS_URL", "https://wiki.example.com")
+    monkeypatch.setenv("WIKIJS_API_KEY", "key")
+    monkeypatch.setattr(
+        cli,
+        "connect",
+        lambda *_, **__: Connection(
+            FakeWikiPageStore([]),  # type: ignore[arg-type]
+            WikiJsVersion(2, source="configured"),
+        ),
+    )
+
+    assert main(["--delete-all", "--wikijs-version", "2"]) == 0
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == (
+        "Wiki.js 2.x at https://wiki.example.com (set by wikijs-version, not detected)"
+    )

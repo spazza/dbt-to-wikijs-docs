@@ -1,6 +1,6 @@
 # dbt-to-wikijs-docs: Use your dbt documentation in your wiki too
 
-dbt-to-wikijs-docs publishes the documentation of your dbt models to Wiki.js (2.x). It reads the artifacts written by `dbt docs generate` and turns each mart into a wiki page, with its description, columns, and connected tables. In addition, an index page is added for navigating the generated content.
+dbt-to-wikijs-docs publishes the documentation of your dbt models to Wiki.js (2.x and 3.x). It reads the artifacts written by `dbt docs generate` and turns each mart into a wiki page, with its description, columns, and connected tables. In addition, an index page is added for navigating the generated content.
 
 [Wiki.js](https://js.wiki) is an open-source wiki where teams keep their documentation. In many cases, business users read it too. dbt docs, instead, is a separate documentation site built for the data team. The idea of this repository is to make documentation management lightweight, reusing some content of the data documentation in business-oriented documentation.
 
@@ -14,7 +14,10 @@ dbt-to-wikijs-docs publishes the documentation of your dbt models to Wiki.js (2.
 ## Requirements
 
 - Python 3.10 or later, in the environment where dbt runs.
-- Wiki.js 2.x, with an API key (Administration > API Access) that can read and write pages under the path prefix, and delete them if you use`--delete-stale` or `--delete-all`.
+- Wiki.js 2.x or 3.x, with an API key (Administration > API Access) that can read and write pages under the path prefix, and delete them if you use `--delete-stale` or `--delete-all`. The version is detected automatically.
+- Wiki.js 3.x only:
+  - the **Puppeteer extension** (Administration > Extensions). Wiki.js 3.x turns Markdown into HTML in the browser editor, so pages saved through the API are rendered by the server in a headless browser. Without it the tool stops with an error, since readers would see empty pages.
+  - the API key also needs to assign tags (`write:tags`) and read page sources (`read:source`) under the path prefix. Server rendering is limited to 10 pages every 5 minutes unless the key holds `manage:system`. Without it the tool waits for the limit, which makes a first publish of many pages slow.
 
 ## Install in a dbt project
 
@@ -46,7 +49,13 @@ export WIKIJS_API_KEY=<your-wikijs-api-key>
 dbt-to-wikijs-docs
 ```
 
+The first line of the output tells which Wiki.js answered, e.g. `Wiki.js 3.11.0 detected at https://wiki.example.com`. With Wiki.js 2.x, the exact version is only shown to an API key with `manage:system`; otherwise it reads `Wiki.js 2.x`.
+
 `python -m dbt_to_wikijs_docs` works too.
+
+**Wiki.js 3.x paths**
+
+Wiki.js 3.x lowercases page paths and turns underscores and spaces into hyphens, so the page of `fct_sales` lives at `data-model/fct-sales`. The tool uses these paths, and links between pages follow. `--dry-run` cannot ask Wiki.js its version and writes 2.x paths, unless `--wikijs-version 3` (or `wikijs-version = "3"` in the config) is given.
 
 **Delete and Clean**
 
@@ -101,6 +110,8 @@ Settings are read from `[tool.dbt-to-wikijs-docs]` in the dbt project's `pyproje
 target-dir = "target"                 # dbt artifacts
 marts-path = "models/marts/"          # only models under this folder are published
 url = "https://wiki.example.com"      # WIKIJS_URL env var takes precedence
+wikijs-version = "auto"               # "auto" detects it; "2" or "3" skips the detection
+site = "current"                      # Wiki.js 3.x site: hostname, ID, or "current" (the URL's hostname)
 path-prefix = "data-model"            # Wiki.js section path
 locale = "en"
 tag = "dbt-generated"                 # marks generated pages; untagged pages are never overwritten
@@ -122,14 +133,19 @@ orders = "Orders"                     # title only
 ## Use as a library
 
 ```python
-from dbt_to_wikijs_docs import Config, DocumentationSite, WikiJsClient, WikiJsPublisher
+from dbt_to_wikijs_docs import Config, DocumentationSite, WikiJsPublisher, connect
 
 config = Config.load()
-pages = DocumentationSite.from_artifacts(config).pages()
+connection = connect(url, api_key, user_agent=config.user_agent)  # detects 2.x or 3.x
+print(connection.version)  # e.g. Wiki.js 3.11.0
 
-client = WikiJsClient(url, api_key, user_agent=config.user_agent)
+style = connection.version.path_style
+pages = DocumentationSite.from_artifacts(config, style).pages()
 report = WikiJsPublisher(
-    client, prefix=config.path_prefix, tag=config.tag, locale=config.locale
+    connection.client,
+    prefix=style.apply(config.path_prefix),
+    tag=config.tag,
+    locale=config.locale,
 ).publish(pages)
 
 print(report.summary())

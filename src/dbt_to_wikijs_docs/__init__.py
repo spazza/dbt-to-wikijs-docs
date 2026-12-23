@@ -4,10 +4,14 @@ Command line: `dbt-to-wikijs-docs` (see cli.py). As a library:
 
 ```python
 config = Config.load()
-pages = DocumentationSite.from_artifacts(config).pages()
-client = WikiJsClient(url, api_key, user_agent=config.user_agent)
+connection = connect(url, api_key, user_agent=config.user_agent)
+style = connection.version.path_style
+pages = DocumentationSite.from_artifacts(config, style).pages()
 publisher = WikiJsPublisher(
-    client, prefix=config.path_prefix, tag=config.tag, locale=config.locale
+    connection.client,
+    prefix=style.apply(config.path_prefix),
+    tag=config.tag,
+    locale=config.locale,
 )
 publisher.publish(pages)
 ```
@@ -24,6 +28,7 @@ from dbt_to_wikijs_docs.errors import (
     WikiJsError,
 )
 from dbt_to_wikijs_docs.page import Page
+from dbt_to_wikijs_docs.paths import PathStyle
 from dbt_to_wikijs_docs.publishing import (
     DirectoryWriter,
     Outcome,
@@ -31,7 +36,15 @@ from dbt_to_wikijs_docs.publishing import (
     WikiJsPublisher,
 )
 from dbt_to_wikijs_docs.rendering import DocumentationSite
-from dbt_to_wikijs_docs.wikijs import WikiJsClient
+from dbt_to_wikijs_docs.wikijs import (
+    WikiJsV2Client,
+    WikiJsV3Client,
+    WikiJsVersion,
+    connect,
+)
+
+# the 2.x client kept its 0.1 name
+WikiJsClient = WikiJsV2Client
 
 __version__ = version("dbt-to-wikijs-docs")
 __all__ = [
@@ -44,10 +57,15 @@ __all__ = [
     "DocumentationSite",
     "Outcome",
     "Page",
+    "PathStyle",
     "PublishReport",
     "WikiJsClient",
     "WikiJsError",
     "WikiJsPublisher",
+    "WikiJsV2Client",
+    "WikiJsV3Client",
+    "WikiJsVersion",
     "__version__",
+    "connect",
     "main",
 ]

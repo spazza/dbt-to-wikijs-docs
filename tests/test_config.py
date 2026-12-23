@@ -95,3 +95,11 @@ def test_invalid_toml(pyproject: Callable[[str], Path]) -> None:
 def test_area_from_folder() -> None:
     """An area not configured is titled from its folder name."""
     assert Area.from_folder("warehouse_stock") == Area("Warehouse Stock")
+
+
+def test_wikijs_version(pyproject: Callable[[str], Path]) -> None:
+    """The version may be written as a number; only auto, 2 and 3 are accepted."""
+    config = Config.load(pyproject("[tool.dbt-to-wikijs-docs]\nwikijs-version = 3\n"))
+    assert config.wikijs_version == "3"
+    with pytest.raises(ConfigError, match="wikijs-version must be one of"):
+        Config.load(pyproject("[tool.dbt-to-wikijs-docs]\nwikijs-version = 4\n"))

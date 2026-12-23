@@ -1,15 +1,12 @@
-"""Minimal Wiki.js 2.x GraphQL client: the page operations the publisher needs."""
+"""Wiki.js 2.x client: the page operations the publisher needs, over GraphQL."""
 
-import json
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Any
 
 from dbt_to_wikijs_docs.errors import WikiJsError
 from dbt_to_wikijs_docs.page import Page
+from dbt_to_wikijs_docs.wikijs.http import JsonApi
+from dbt_to_wikijs_docs.wikijs.pages import PageId, WikiPage, WikiPageContent
 
 _LIST_PAGES = """
 query ($locale: String) {
@@ -39,71 +36,30 @@ mutation ($id: Int!) {
   pages { delete(id: $id) {
     responseResult { succeeded errorCode slug message } } } }"""
 
-_SCHEMES = ("http", "https")
 
-
-@dataclass(frozen=True)
-class WikiPage:
-    """An existing page, as listed by Wiki.js."""
-
-    id: int
-    path: str
-    tags: tuple[str, ...] = ()
-
-    def has_tag(self, tag: str) -> bool:
-        """Whether the page carries `tag`."""
-        return tag in self.tags
-
-
-@dataclass(frozen=True)
-class WikiPageContent:
-    """The editable part of an existing page."""
-
-    title: str
-    description: str
-    content: str
-
-    def matches(self, page: Page) -> bool:
-        """Whether saving `page` would change nothing."""
-        return (self.title, self.description, self.content) == (
-            page.title,
-            page.description,
-            page.content,
-        )
-
-
-class WikiJsClient:
-    """Reads and writes pages through the Wiki.js GraphQL API.
+class WikiJsV2Client:
+    """Reads and writes pages through the Wiki.js 2.x GraphQL API.
 
     The API key needs read and write access to the pages it touches
     (Wiki.js: Administration > API Access).
     """
 
-    def __init__(
-        self, url: str, api_key: str, *, user_agent: str, timeout: float = 60
-    ) -> None:
-        """Connect to the Wiki.js at `url` (http or https)."""
-        if urllib.parse.urlsplit(url).scheme not in _SCHEMES:
-            msg = f"Wiki.js URL must start with http:// or https://: {url}"
-            raise WikiJsError(msg)
-        self.endpoint = url.rstrip("/") + "/graphql"
-        self._api_key = api_key
-        # Cloudflare's Browser Integrity Check rejects urllib's default
-        # "Python-urllib/3.x" signature (HTTP 403, error code 1010)
-        self._user_agent = user_agent
-        self._timeout = timeout
+    def __init__(self, api: JsonApi) -> None:
+        """Send the requests through `api`."""
+        self._api = api
 
-    def list_pages(self, locale: str) -> dict[str, WikiPage]:
-        """Return every page of the locale, keyed by path."""
+    def list_pages(self, locale: str, prefix: str) -> dict[str, WikiPage]:
+        """Return the pages of the locale at or under `prefix`, keyed by path."""
         data = self._execute(_LIST_PAGES, {"locale": locale})
         return {
             page["path"]: WikiPage(
                 id=page["id"], path=page["path"], tags=tuple(page.get("tags") or ())
             )
             for page in data["pages"]["list"]
+            if page["path"] == prefix or page["path"].startswith(prefix + "/")
         }
 
-    def page_content(self, page_id: int) -> WikiPageContent:
+    def page_content(self, page_id: PageId) -> WikiPageContent:
         """Return the title, description and content of a page."""
         page = self._execute(_PAGE_CONTENT, {"id": page_id})["pages"]["single"]
         return WikiPageContent(
@@ -127,7 +83,7 @@ class WikiJsClient:
         )
         self._check(data["pages"]["create"], "create", page.path)
 
-    def update_page(self, page_id: int, page: Page, *, tags: list[str]) -> None:
+    def update_page(self, page_id: PageId, page: Page, *, tags: list[str]) -> None:
         """Replace the title, description, content and tags of a page."""
         data = self._execute(
             _UPDATE_PAGE,
@@ -147,27 +103,9 @@ class WikiJsClient:
         self._check(data["pages"]["delete"], "delete", page.path)
 
     def _execute(self, query: str, variables: Mapping[str, Any]) -> dict[str, Any]:
-        request = urllib.request.Request(  # noqa: S310 - scheme checked in __init__
-            self.endpoint,
-            data=json.dumps({"query": query, "variables": variables}).encode(),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self._api_key}",
-                "User-Agent": self._user_agent,
-            },
+        payload = self._api.request(
+            "POST", "/graphql", body={"query": query, "variables": variables}
         )
-        try:
-            with urllib.request.urlopen(  # noqa: S310 - scheme checked in __init__
-                request, timeout=self._timeout
-            ) as response:
-                payload = json.loads(response.read())
-        except urllib.error.HTTPError as error:
-            body = error.read().decode(errors="replace")[:500]
-            msg = f"Wiki.js HTTP {error.code}: {body}"
-            raise WikiJsError(msg) from None
-        except urllib.error.URLError as error:
-            msg = f"Cannot reach Wiki.js at {self.endpoint}: {error.reason}"
-            raise WikiJsError(msg) from None
         if payload.get("errors"):
             msg = f"Wiki.js GraphQL error: {payload['errors']}"
             raise WikiJsError(msg)

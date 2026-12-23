@@ -1,4 +1,4 @@
-r"""Publish business documentation of the dbt marts to Wiki.js (2.x).
+r"""Publish business documentation of the dbt marts to Wiki.js (2.x or 3.x).
 
 Reads the artifacts written by `dbt docs generate` (target/manifest.json and,
 when present, target/catalog.json), keeps the enabled models under the
@@ -9,7 +9,8 @@ page, using the business layer in the yml files
 `business_description` and `hidden`), falling back to `description`.
 
 Settings live in the [tool.dbt-to-wikijs-docs] table of the dbt project's
-pyproject.toml; command line options override them.
+pyproject.toml; command line options override them. The Wiki.js version is
+detected, and logged, before anything is published.
 
 Usage (after `dbt docs generate`):
     # review locally, no network
@@ -28,11 +29,12 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from dbt_to_wikijs_docs.config import TOOL_NAME, Config
+from dbt_to_wikijs_docs.config import TOOL_NAME, WIKIJS_VERSIONS, Config
 from dbt_to_wikijs_docs.errors import ConfigError, DbtToWikiJsError
+from dbt_to_wikijs_docs.paths import PathStyle
 from dbt_to_wikijs_docs.publishing import DirectoryWriter, WikiJsPublisher
 from dbt_to_wikijs_docs.rendering import DocumentationSite
-from dbt_to_wikijs_docs.wikijs import WikiJsClient
+from dbt_to_wikijs_docs.wikijs import Connection, connect
 
 URL_VARIABLE = "WIKIJS_URL"
 API_KEY_VARIABLE = "WIKIJS_API_KEY"
@@ -63,6 +65,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--path-prefix", help="Wiki.js path of the section (default: data-model)"
+    )
+    parser.add_argument(
+        "--wikijs-version",
+        choices=WIKIJS_VERSIONS,
+        help=(
+            "Wiki.js major version; auto detects it (default: auto). "
+            "With --dry-run, 3 writes the paths Wiki.js 3.x stores"
+        ),
     )
     parser.add_argument("--locale", help="Wiki.js locale (default: en)")
     parser.add_argument(
@@ -107,30 +117,48 @@ def _run(args: argparse.Namespace) -> int:
         args.config,
         target_dir=args.target_dir,
         marts_path=args.marts_path,
+        wikijs_version=args.wikijs_version,
         path_prefix=args.path_prefix,
         locale=args.locale,
         tag=args.tag,
         delete_stale=args.delete_stale,
     )
-    if args.delete_all:
-        deleted = _publisher(config).delete_all()
-        logger.info("Done: %d deleted.", len(deleted))
-        return 0
-
-    pages = DocumentationSite.from_artifacts(config).pages()
-
     if args.dry_run:
+        # no Wiki.js to ask: 2.x paths unless the config says 3
+        style = (
+            PathStyle.WIKIJS3 if config.wikijs_version == "3" else PathStyle.VERBATIM
+        )
+        pages = DocumentationSite.from_artifacts(config, style).pages()
         DirectoryWriter(args.dry_run).write(pages)
         logger.info(
-            "Wrote %d pages to %s/%s", len(pages), args.dry_run, config.path_prefix
+            "Wrote %d pages to %s/%s",
+            len(pages),
+            args.dry_run,
+            style.apply(config.path_prefix),
         )
         return 0
 
-    logger.info(_publisher(config).publish(pages).summary())
+    connection = _connect(config)
+    style = connection.version.path_style
+    publisher = WikiJsPublisher(
+        connection.client,
+        prefix=style.apply(config.path_prefix),
+        tag=config.tag,
+        locale=config.locale,
+        delete_stale=config.delete_stale,
+    )
+    if args.delete_all:
+        deleted = publisher.delete_all()
+        logger.info("Done: %d deleted.", len(deleted))
+        return 0
+
+    pages = DocumentationSite.from_artifacts(config, style).pages()
+    logger.info(publisher.publish(pages).summary())
     return 0
 
 
-def _publisher(config: Config) -> WikiJsPublisher:
+def _connect(config: Config) -> Connection:
+    """Connect to Wiki.js and log which version answered."""
     url = os.environ.get(URL_VARIABLE) or config.url
     api_key = os.environ.get(API_KEY_VARIABLE)
     if not url or not api_key:
@@ -139,13 +167,25 @@ def _publisher(config: Config) -> WikiJsPublisher:
             "or use --dry-run."
         )
         raise ConfigError(msg)
-    return WikiJsPublisher(
-        WikiJsClient(url, api_key, user_agent=config.user_agent),
-        prefix=config.path_prefix,
-        tag=config.tag,
-        locale=config.locale,
-        delete_stale=config.delete_stale,
+    connection = connect(
+        url,
+        api_key,
+        user_agent=config.user_agent,
+        version=config.wikijs_version,
+        site=config.site,
     )
+    version = connection.version
+    if version.source == "configured":
+        logger.info("%s at %s (set by wikijs-version, not detected)", version, url)
+    elif version.exact is None:
+        logger.info(
+            "%s detected at %s (the exact version needs an API key with manage:system)",
+            version,
+            url,
+        )
+    else:
+        logger.info("%s detected at %s", version, url)
+    return connection
 
 
 @contextmanager

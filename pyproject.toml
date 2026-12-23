@@ -1,7 +1,7 @@
 [project]
 name = "dbt-to-wikijs-docs"
-version = "0.1.0"
-description = "Publish business documentation of dbt models to Wiki.js"
+version = "0.2.0"
+description = "Publish business documentation of dbt models to Wiki.js 2.x and 3.x"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

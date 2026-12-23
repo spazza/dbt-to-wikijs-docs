@@ -8,19 +8,19 @@ from pathlib import Path
 from typing import Protocol
 
 from dbt_to_wikijs_docs.page import Page
-from dbt_to_wikijs_docs.wikijs import WikiPage, WikiPageContent
+from dbt_to_wikijs_docs.wikijs import PageId, WikiPage, WikiPageContent
 
 logger = logging.getLogger(__name__)
 
 
 class WikiPageStore(Protocol):
-    """The page operations WikiJsPublisher needs; WikiJsClient provides them."""
+    """The page operations WikiJsPublisher needs; both Wiki.js clients provide them."""
 
-    def list_pages(self, locale: str) -> dict[str, WikiPage]:
-        """Return every page of the locale, keyed by path."""
+    def list_pages(self, locale: str, prefix: str) -> dict[str, WikiPage]:
+        """Return the pages of the locale at or under `prefix`, keyed by path."""
         ...
 
-    def page_content(self, page_id: int) -> WikiPageContent:
+    def page_content(self, page_id: PageId) -> WikiPageContent:
         """Return the title, description and content of a page."""
         ...
 
@@ -28,7 +28,7 @@ class WikiPageStore(Protocol):
         """Create `page`."""
         ...
 
-    def update_page(self, page_id: int, page: Page, *, tags: list[str]) -> None:
+    def update_page(self, page_id: PageId, page: Page, *, tags: list[str]) -> None:
         """Replace the content of a page."""
         ...
 
@@ -115,7 +115,7 @@ class WikiJsPublisher:
 
     def publish(self, pages: Sequence[Page]) -> PublishReport:
         """Create or update `pages`, then keep or delete the stale generated pages."""
-        existing = self._client.list_pages(self._locale)
+        existing = self._client.list_pages(self._locale, self._prefix)
         report = PublishReport()
         for page in pages:
             current = existing.get(page.path)
@@ -141,7 +141,7 @@ class WikiJsPublisher:
 
     def delete_all(self) -> list[str]:
         """Delete every generated page under the prefix; return their paths."""
-        existing = self._client.list_pages(self._locale)
+        existing = self._client.list_pages(self._locale, self._prefix)
         return [
             self._delete(page)
             for _, page in sorted(existing.items())

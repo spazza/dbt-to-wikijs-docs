@@ -32,6 +32,9 @@ from collections.abc import Mapping, Sequence
 TOOL_NAME = "dbt-to-wikijs-docs"
 DEFAULT_PYPROJECT = Path("pyproject.toml")
 
+# "auto" asks Wiki.js; "2" or "3" skips the question (and sets --dry-run paths)
+WIKIJS_VERSIONS = ("auto", "2", "3")
+
 DEFAULT_BANNER = (
     "> This page is generated automatically from the data warehouse "
     "documentation (dbt). Changes made here are overwritten: ask the data "
@@ -80,6 +83,9 @@ class Config:
     marts_path: str = "models/marts/"
     # Wiki.js
     url: str | None = None
+    wikijs_version: str = "auto"
+    # Wiki.js 3.x site: an ID, a hostname, or "current" for the hostname of `url`
+    site: str = "current"
     path_prefix: str = "data-model"
     locale: str = "en"
     tag: str = "dbt-generated"
@@ -101,6 +107,15 @@ class Config:
     def __post_init__(self) -> None:
         """Normalise the values the TOML file and the command line give loosely."""
         marts_path = self.marts_path.replace("\\", "/").strip("/") + "/"
+        # TOML may give the version as a number: wikijs-version = 3
+        wikijs_version = str(self.wikijs_version)
+        if wikijs_version not in WIKIJS_VERSIONS:
+            msg = (
+                f"wikijs-version must be one of {', '.join(WIKIJS_VERSIONS)}, "
+                f"not {self.wikijs_version!r}"
+            )
+            raise ConfigError(msg)
+        object.__setattr__(self, "wikijs_version", wikijs_version)
         object.__setattr__(self, "target_dir", Path(self.target_dir))
         object.__setattr__(self, "marts_path", marts_path)
         object.__setattr__(self, "path_prefix", self.path_prefix.strip("/"))
