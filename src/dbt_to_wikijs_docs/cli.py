@@ -27,6 +27,7 @@ import os
 import sys
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from importlib.metadata import version
 from pathlib import Path
 
 from dbt_to_wikijs_docs.config import TOOL_NAME, WIKIJS_VERSIONS, Config
@@ -51,6 +52,11 @@ def build_parser() -> argparse.ArgumentParser:
             f"Defaults come from [tool.{TOOL_NAME}] in pyproject.toml; "
             "options given here override them."
         ),
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {version(TOOL_NAME)}",
     )
     parser.add_argument(
         "--config",

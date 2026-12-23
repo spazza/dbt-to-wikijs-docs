@@ -23,7 +23,7 @@ dbt-to-wikijs-docs publishes the documentation of your dbt models to Wiki.js (2.
 
 As a dependency of the dbt project:
 ```bash
-uv add --dev "dbt-to-wikijs-docs @ git+https://github.com/spazza/dbt-to-wikijs-docs.git@v0.2.1"
+uv add --dev "dbt-to-wikijs-docs @ git+https://github.com/spazza/dbt-to-wikijs-docs.git@v0.2.2"
 ```
 
 Or run directly without installing (e.g. in CI):
@@ -52,6 +52,8 @@ dbt-to-wikijs-docs
 The first line of the output tells which Wiki.js answered, e.g. `Wiki.js 3.11.0 detected at https://wiki.example.com`. With Wiki.js 2.x, the exact version is only shown to an API key with `manage:system`; otherwise it reads `Wiki.js 2.x`.
 
 `python -m dbt_to_wikijs_docs` works too.
+
+`dbt-to-wikijs-docs --version` prints the installed version.
 
 **Wiki.js 3.x**
 

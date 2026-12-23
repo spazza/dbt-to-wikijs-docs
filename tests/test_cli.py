@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from dbt_to_wikijs_docs import WikiJsVersion, cli, main
+from dbt_to_wikijs_docs import WikiJsVersion, __version__, cli, main
 from dbt_to_wikijs_docs.wikijs import Connection
 from tests.factories import FakeWikiPageStore
 
@@ -20,6 +20,14 @@ def test_module_entry_point() -> None:
         check=True,
     )
     assert "--dry-run" in result.stdout
+
+
+def test_version(capsys: pytest.CaptureFixture[str]) -> None:
+    """--version prints the installed version and exits."""
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out == f"dbt-to-wikijs-docs {__version__}\n"
 
 
 def test_dry_run(shop_project: Path, capsys: pytest.CaptureFixture[str]) -> None:
